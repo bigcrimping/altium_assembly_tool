@@ -5,6 +5,7 @@ venv/
 # Python bytecode cache
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # PyInstaller build artifacts
 build/

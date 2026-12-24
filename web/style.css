@@ -52,6 +52,53 @@ body {
   font-weight: bold;
 }
 
+#unit-select { min-width: 120px; max-width: 280px; }
+
+#export-group { position: relative; }
+#export-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: #252526;
+  border: 1px solid #666;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  z-index: 20;
+}
+#export-menu.hidden { display: none; }
+#export-menu .btn { text-align: left; }
+#export-menu .menu-heading { margin-top: 6px; color: #999; font-size: 11px; font-weight: bold; }
+#export-menu label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+
+/* ── Banner: something is wrong with the loaded progress ─────── */
+#banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: #E69F00;
+  color: #1e1e1e;
+  font-weight: bold;
+  flex-shrink: 0;
+}
+#banner.hidden, #banner .hidden { display: none; }
+#banner-text { flex: 1; overflow-wrap: anywhere; }
+
+/* ── Connection to the server ────────────────────────────────── */
+#connection { color: #aaa; font-size: 12px; white-space: nowrap; }
+#connection:not(:empty)::before { content: "\25CF\A0"; color: #00c489; }
+#connection.lost { color: #ff7a33; font-weight: bold; }
+#connection.lost::before { content: "\25CB\A0"; color: #ff7a33; }
+#save-warning, #offline { background: #D55E00; color: #fff; font-weight: bold; }
+#save-warning { padding: 2px 8px; border-radius: 3px; font-size: 12px; white-space: nowrap; }
+#offline { padding: 5px 10px; flex-shrink: 0; }
+#save-warning.hidden, #offline.hidden { display: none; }
+
 .board-name {
   color: #9cdcfe;
   font-size: 12px;
@@ -68,7 +115,7 @@ body {
 }
 
 /* ── Main split ───────────────────────────────────────────────── */
-#main-split {
+#main-layout {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -119,16 +166,55 @@ body {
 }
 #board-transform svg { display: block; }
 
-/* Client-side highlighting — toggled per component by app.js */
-#board-transform svg .comp-dim    { opacity: 0.20; }
-#board-transform svg .comp-hidden { opacity: 0; }
+/* Client-side highlighting — classes set by app.js. While anything is selected the
+   svg has .has-selection, which dims every component that is not .comp-active. */
+#board-transform svg.has-selection [data-component]:not(.comp-active, .comp-hidden) { opacity: 0.20; }
+#board-transform svg .comp-hidden { opacity: 0; pointer-events: none; }
 #board-transform svg .placed-marker,
 #board-transform svg .dnp-marker,
+#board-transform svg .note-marker,
 #board-transform svg .desig-label { pointer-events: none; }
+
+/* ── Component details card ───────────────────────────────────── */
+/* In a corner of the board panel, chosen by placeDetails() in app.js */
+#details-card {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 310px;
+  max-width: calc(100% - 16px);
+  padding: 8px 8px 8px 10px;
+  background: #252526;
+  border: 1px solid #666;
+  border-radius: 4px;
+  font-size: 12px;
+  z-index: 10;
+}
+#details-card.hidden, #details-card .hidden { display: none; }
+#details-card.at-left   { right: auto; left: 8px; }
+#details-card.at-bottom { top: auto; bottom: 8px; }
+#details-card.over-bom  { top: calc(100% + 8px); bottom: auto; }  /* below the board panel */
+.details-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+#details-ref { flex: 1; font-size: 15px; overflow-wrap: anywhere; }
+#details-card .btn { padding: 1px 6px; font-size: 11px; }
+#details-card dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 10px;
+}
+#details-card dt { color: #999; }
+#details-card dd { overflow-wrap: anywhere; }
+#details-card .details-pn { display: flex; align-items: flex-start; gap: 6px; }
+#details-pn { flex: 1; }
+#details-desc, #details-variant, #details-note, #details-line-note { max-height: 6em; overflow-y: auto; }
+#details-note, #details-line-note { white-space: pre-line; }
+#details-links { display: flex; gap: 4px; margin-top: 8px; }
+#details-links a { text-decoration: none; }
 
 /* ── BOM table ────────────────────────────────────────────────── */
 .bom-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 3px 8px;
@@ -178,17 +264,23 @@ body {
   z-index: 1;
 }
 
-#bom-table th:nth-child(1) { width: 4%;  text-align: center; }
+#bom-table th[data-order] { cursor: pointer; }
+#bom-table th[data-order]:hover { color: #fff; }
+
+/* Must add up to 100%: with a fixed table layout, a column left out gets no width */
+#bom-table th:nth-child(1) { width: 3%;  text-align: center; }
 #bom-table th:nth-child(2) { width: 5%;  text-align: center; }
-#bom-table th:nth-child(3) { width: 7%;  text-align: center; }
+#bom-table th:nth-child(3) { width: 6%;  text-align: center; }
 #bom-table th:nth-child(4) { width: 7%;  text-align: center; }
-#bom-table th:nth-child(5) { width: 22%; }
-#bom-table th:nth-child(6) { width: 28%; }
-#bom-table th:nth-child(7) { width: 27%; }
+#bom-table th:nth-child(5) { width: 18%; }
+#bom-table th:nth-child(6) { width: 18%; }
+#bom-table th:nth-child(7) { width: 22%; }
+#bom-table th:nth-child(8) { width: 21%; }
 
 #bom-table tbody tr {
   cursor: pointer;
   border-bottom: 1px solid #2a2a2a;
+  scroll-margin-top: 26px;  /* keep a row that is scrolled to clear of the sticky header */
 }
 #bom-table tbody tr:nth-child(even) { background: #222; }
 #bom-table tbody tr:nth-child(odd)  { background: #1e1e1e; }
@@ -215,12 +307,75 @@ body {
 .ref-placed { color: #00c489; font-weight: bold; }
 .ref-dnp    { color: #ff7a33; }
 
+/* Row holding parts the active variant changes: badge before the name (ALT / VAR) */
+#bom-table tr.row-variant td:nth-child(5),
+#bom-table tr.row-variant td:nth-child(6) { font-style: italic; }
+.variant-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #E69F00;
+  color: #1e1e1e;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: bold;
+}
+
+/* Notes: the marker of a row's worst one, and the button to edit the row's own */
+.note-icon { width: 16px; height: 16px; margin-right: 4px; vertical-align: -3px; }
+#bom-table td.name-cell { position: relative; }
+.line-note-button {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-style: normal;
+  visibility: hidden;
+}
+#bom-table tr:hover .line-note-button,
+#bom-table tr.selected .line-note-button { visibility: visible; }
+
 /* Click-to-identify flash on a BOM row */
 #bom-table tbody tr.flash td { animation: rowflash 0.8s ease-out; }
 @keyframes rowflash {
   0%   { background-color: #b58a00; }
   100% { }
 }
+
+/* ── Note editor ──────────────────────────────────────────────── */
+#note-dialog {
+  margin: auto;
+  width: 620px;
+  max-width: calc(100vw - 16px);
+  padding: 14px 16px;
+  background: #252526;
+  color: #d4d4d4;
+  border: 1px solid #666;
+  border-radius: 6px;
+}
+#note-dialog::backdrop { background: rgba(0,0,0,0.5); }
+#note-form { display: flex; flex-direction: column; gap: 8px; }
+#note-title { color: #999; font-size: 12px; }
+#note-subject { overflow-wrap: anywhere; }
+#note-flags { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+#note-flags label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+#note-flags .note-icon { margin: 0; }
+#note-text {
+  padding: 6px 8px;
+  background: #1e1e1e;
+  color: #d4d4d4;
+  border: 1px solid #555;
+  border-radius: 3px;
+  font: inherit;
+  resize: vertical;
+}
+#note-text:focus { outline: none; border-color: #0078d4; }
+#note-error, #note-hint.too-long { color: #ff7a33; font-weight: bold; }
+#note-error:empty { display: none; }
+.note-actions { display: flex; align-items: center; gap: 8px; }
+#note-hint { flex: 1; color: #999; font-size: 12px; }
 
 /* ── Load dialog overlay ─────────────────────────────────────── */
 #load-overlay {
@@ -241,6 +396,8 @@ body {
   padding: 24px 28px;
   width: 480px;
   max-width: 90vw;
+  max-height: 96vh;
+  overflow-y: auto;
 }
 .load-form h2 {
   margin-bottom: 16px;
@@ -283,9 +440,22 @@ body {
 }
 #load-error.hidden { display: none; }
 
-#recent-list { margin-top: 10px; }
+#upload-zone {
+  padding: 12px;
+  border: 1px dashed #666;
+  border-radius: 4px;
+}
+#upload-zone p { margin-top: 8px; color: #999; font-size: 12px; line-height: 1.4; }
+#chosen-files { margin-top: 8px; white-space: pre-line; overflow-wrap: anywhere; }
+#chosen-files:empty { display: none; }
+#upload-progress { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+#upload-progress progress { flex: 1; accent-color: #0078d4; }
+.load-form .hidden, #upload-progress.hidden { display: none; }
+.form-actions { margin-top: 14px; }
+
+#board-list, #recent-list { margin-top: 10px; max-height: 22vh; overflow-y: auto; }
 #recent-list.hidden { display: none; }
-#recent-list label {
+#board-list label, #recent-list label {
   display: block;
   font-size: 11px;
   color: #999;
@@ -302,6 +472,32 @@ body {
   text-overflow: ellipsis;
 }
 .recent-item:hover { background: #37373d; }
+.upload-badge {
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #444;
+  color: #ddd;
+  font-size: 10px;
+}
+
+/* ── Drag and drop ───────────────────────────────────────────── */
+#drop-hint { display: none; }
+body.dropping #drop-hint {
+  display: flex;
+  position: fixed;
+  inset: 12px;
+  align-items: center;
+  justify-content: center;
+  border: 3px dashed #56B4E9;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.75);
+  color: #fff;
+  font-size: 20px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 200;
+}
 
 /* ── Status bar ──────────────────────────────────────────────── */
 #statusbar {

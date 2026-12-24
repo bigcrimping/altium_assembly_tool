@@ -19,18 +19,41 @@
     <span class="board-name" id="board-name">No file loaded</span>
   </div>
   <div class="tb-group">
+    <button class="btn" id="btn-prev-unit" disabled title="Previous unit" aria-label="Previous unit">&#9668;</button>
+    <select id="unit-select" class="btn" disabled title="The board being assembled"></select>
+    <button class="btn" id="btn-next-unit" disabled title="Next unit" aria-label="Next unit">&#9658;</button>
+    <button class="btn" id="btn-new-unit" disabled title="Start another board of this design, with nothing placed on it yet">New Unit</button>
+    <button class="btn" id="btn-rename-unit" disabled title="Rename this unit, for example to its serial number">Rename</button>
+    <button class="btn" id="btn-delete-unit" disabled title="Delete this unit and its progress">Delete</button>
+  </div>
+  <div class="tb-group">
     <button class="btn" id="btn-prev" disabled>&#9668; Prev</button>
     <button class="btn" id="btn-next" disabled>Next &#9658;</button>
+    <button class="btn" id="btn-place-row" disabled title="Mark every part of the selected BOM row on the viewed side as placed (DNP parts excluded), then go to the next unplaced row (Space)">Place Row &amp; Next</button>
+    <button class="btn" id="btn-next-unplaced" disabled title="Go to the next BOM row with parts still to place on the viewed side (N, or Shift+N for the previous one)">Next Unplaced</button>
     <span class="step-label" id="step-label"></span>
   </div>
   <div class="tb-group">
     <button class="btn" id="btn-fit" disabled>Fit View</button>
-    <button class="btn" id="btn-fit-sel" disabled title="Zoom to the selected BOM row's components">Fit Selection</button>
+    <button class="btn" id="btn-fit-sel" disabled title="Zoom to the components of the selected BOM row, or to the search matches">Fit Selection</button>
     <button class="btn" id="btn-auto-zoom" disabled title="Automatically zoom to each BOM row as you step through">Auto Zoom</button>
-    <button class="btn" id="btn-labels" disabled title="Show designator labels on the selected row's components">Labels</button>
+    <button class="btn" id="btn-labels" disabled title="Show designator labels on the selected row's components, or on the search matches if there are no more than 150">Labels</button>
+    <button class="btn" id="btn-notes" disabled title="Mark every part of this unit that has a note or issue flag on the board">Note Markers</button>
     <button class="btn" id="btn-silkscreen" disabled title="Show/hide silkscreen layer outlines and text overlay">Silkscreen</button>
     <button class="btn" id="btn-clear" disabled>Clear Selection</button>
     <button class="btn" id="btn-dnp" disabled title="Highlight every part marked Do Not Fit (DNP) across the board — a quick check of parts that should not be fitted">Show DNP</button>
+  </div>
+  <div class="tb-group" id="export-group">
+    <button class="btn" id="btn-export" disabled aria-haspopup="true" aria-expanded="false" title="Download the BOM, the progress or printable assembly sheets">Export &#9662;</button>
+    <div id="export-menu" class="hidden">
+      <button class="btn" data-export="bom">BOM as CSV</button>
+      <button class="btn" data-export="report">Progress Report (HTML)</button>
+      <button class="btn" data-export="sheets">Assembly Sheets (HTML to print)</button>
+      <button class="btn" data-export="progress" title="The progress and notes of all units, to carry on with on another computer or in the desktop app">Progress File (.popstate.json)</button>
+      <div class="menu-heading">BOM and Assembly Sheets</div>
+      <label><input type="checkbox" id="export-shown"> Only Rows Shown in the Table</label>
+      <label><input type="checkbox" id="export-skip-complete"> Leave Out Completed Rows</label>
+    </div>
   </div>
   <div class="tb-group">
     <select id="variant-select" class="btn" disabled title="Select PCB assembly variant"></select>
@@ -42,20 +65,45 @@
   <div class="tb-group">
     <span class="step-label" id="progress-label"></span>
   </div>
+  <div class="tb-group">
+    <span id="save-warning" class="hidden" role="alert">Progress NOT saved</span>
+    <span id="connection" title="Windows and devices that show this session, with this one. What one of them changes appears on all"></span>
+  </div>
+</div>
+
+<div id="offline" class="hidden" role="alert"></div>
+
+<!-- What is wrong with the progress loaded for this board, if anything -->
+<div id="banner" class="hidden" role="alert">
+  <span id="banner-text"></span>
+  <button class="btn" id="btn-use-anyway" title="Keep this progress, as that of the board that is open">Use Anyway</button>
+  <button class="btn" id="btn-start-fresh" title="Start with nothing placed. The old progress file is kept as a backup (&lt;board&gt;.popstate.bak.json)">Start Fresh</button>
+  <button class="btn" id="btn-close-banner" title="Close this message" aria-label="Close this message">&#10005;</button>
 </div>
 
 <!-- Load dialog overlay -->
 <div id="load-overlay" class="hidden">
   <div class="load-form">
     <h2>Open PCB File</h2>
-    <div class="form-group">
-      <label for="pcb-path">Altium PCB File Path (.PcbDoc)</label>
-      <input type="text" id="pcb-path" placeholder="C:\path\to\board.PcbDoc" autocomplete="off">
+    <div id="upload-zone">
+      <button class="btn" id="btn-choose-files">Choose Files&hellip;</button>
+      <button class="btn hidden" id="btn-no-files">Clear</button>
+      <input type="file" id="file-input" multiple hidden>
+      <p>or drop them anywhere on the page: a <b>.PcbDoc</b>, and with it if you like its <b>.PrjPcb</b> (for DNP/variants) and a <b>.popstate.json</b> with progress to carry on from. They are copied to the computer that runs this tool.</p>
+      <div id="chosen-files"></div>
+      <div id="upload-progress" class="hidden" role="status"><progress max="1"></progress> <span id="upload-text"></span></div>
     </div>
-    <div class="form-group">
-      <label for="prj-path">Altium Project File Path (.PrjPcb &mdash; optional for DNP/variants)</label>
-      <input type="text" id="prj-path" placeholder="C:\path\to\project.PrjPcb" autocomplete="off">
+    <div id="path-fields">
+      <div class="form-group">
+        <label for="pcb-path">Or: Altium PCB File Path on the Computer That Runs This Tool (.PcbDoc)</label>
+        <input type="text" id="pcb-path" placeholder="C:\path\to\board.PcbDoc" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label for="prj-path">Altium Project File Path (.PrjPcb &mdash; optional for DNP/variants; the only one next to the board is used by default)</label>
+        <input type="text" id="prj-path" placeholder="C:\path\to\project.PrjPcb" autocomplete="off">
+      </div>
     </div>
+    <div id="board-list" class="hidden"></div>
     <div id="recent-list" class="recent-list hidden"></div>
     <div id="load-error" class="load-error hidden"></div>
     <div class="form-actions">
@@ -70,26 +118,59 @@
     <div id="board-container">
       <div id="board-transform"></div>
     </div>
+    <div id="details-card" class="hidden" role="region" aria-label="Component details">
+      <div class="details-header">
+        <strong id="details-ref"></strong>
+        <button class="btn" id="btn-note" title="Add or edit the note and issue flag of this part, on this unit">Note&hellip;</button>
+        <button class="btn" id="btn-copy-ref" title="Copy the designator">Copy</button>
+        <button class="btn" id="btn-close-details" title="Close (Esc)" aria-label="Close">&#10005;</button>
+      </div>
+      <dl>
+        <dt>Name</dt><dd id="details-name"></dd>
+        <dt>Part No.</dt>
+        <dd class="details-pn"><span id="details-pn"></span><button class="btn" id="btn-copy-pn" title="Copy the part number">Copy</button></dd>
+        <dt>Description</dt><dd id="details-desc"></dd>
+        <dt>Footprint</dt><dd id="details-footprint"></dd>
+        <dt id="details-variant-label">Variant</dt><dd id="details-variant"></dd>
+        <dt>Side</dt><dd id="details-side"></dd>
+        <dt>Status</dt><dd id="details-status"></dd>
+        <dt>BOM row</dt><dd id="details-row"></dd>
+        <dt id="details-note-label">Note</dt><dd id="details-note"></dd>
+        <dt id="details-line-note-label">Line note</dt><dd id="details-line-note"></dd>
+      </dl>
+      <div id="details-links"></div>
+    </div>
   </div>
   <div id="resizer"></div>
   <div id="bom-panel">
     <div class="bom-header">
       <span>Bill of Materials</span>
       <button class="btn" id="btn-hide-fitted" disabled title="Hide BOM rows where every part is already placed (or marked DNP)">Hide Fitted</button>
-      <input type="text" id="bom-search" placeholder="Filter by designator, name, or serial number&hellip;" autocomplete="off" disabled>
-      <button class="btn active-side" id="btn-search-sn" disabled title="When enabled, search includes Serial/Part Numbers. Disable for exact Value searching (e.g. 1R).">Include SN</button>
+      <button class="btn" id="btn-issues-only" disabled title="Show only BOM rows with a note or issue flag, on the row or on a part of this unit">Issues Only</button>
+      <label for="bom-order">Order:</label>
+      <select id="bom-order" class="btn" disabled title="Order of the BOM rows, which the steps and exports follow. Assembly order puts the lowest parts first; Remaining the rows with most left to place on the viewed side">
+        <option value="designator">Designator</option>
+        <option value="assembly">Assembly order</option>
+        <option value="quantity">Quantity</option>
+        <option value="name">Name / value</option>
+        <option value="part_number">Part number</option>
+        <option value="remaining">Remaining</option>
+      </select>
+      <button class="btn" id="btn-resort" disabled title="Sort by what remains now. The rows stay where they are while you place parts">Re-sort</button>
+      <input type="text" id="bom-search" placeholder="Filter by ref, name, part number or note&hellip;" autocomplete="off" disabled>
+      <button class="btn active-side" id="btn-search-sn" disabled title="When enabled, search includes Part Numbers (MPN, SKU), notes and issue flags. Disable for exact Value searching (e.g. 1R).">Include PN</button>
       <button class="btn active-side" id="btn-search-refs" disabled title="When enabled, search includes component designators (R1, C3, U5…). Disable to search only by component value/name.">Include Refs</button>
     </div>
     <div id="bom-scroll">
       <table id="bom-table">
         <thead>
           <tr>
-            <th>#</th>
-            <th>QTY</th>
+            <th data-order="designator" title="Click to order by Designator">#</th>
+            <th data-order="quantity" title="Click to order by Quantity">QTY</th>
             <th>Placed</th>
-            <th>To Place</th>
-            <th>Name</th>
-            <th>Serial Number</th>
+            <th data-order="remaining" title="Click to order by Remaining">To Place</th>
+            <th data-order="name" title="Click to order by Name / value">Name</th>
+            <th data-order="part_number" title="Click to order by Part number">Part Number</th>
             <th>Top Refs</th>
             <th>Bottom Refs</th>
           </tr>
@@ -99,6 +180,25 @@
     </div>
   </div>
 </div>
+
+<!-- Editor of a note. Modal, so that typing in it can't reach the shortcuts -->
+<dialog id="note-dialog" aria-labelledby="note-title">
+  <form id="note-form">
+    <div id="note-title"></div>
+    <strong id="note-subject"></strong>
+    <div id="note-flags"></div>
+    <textarea id="note-text" rows="4" placeholder="Note (optional)" aria-label="Note"></textarea>
+    <div id="note-error" role="alert"></div>
+    <div class="note-actions">
+      <span id="note-hint"></span>
+      <button type="button" class="btn" id="btn-note-clear" title="Empty the note, which removes it once saved">Clear</button>
+      <button type="button" class="btn" id="btn-note-cancel" title="Leave the note as it was (Esc)">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="btn-note-save" title="Enter or Ctrl+Enter">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="drop-hint">Drop to open the board, with its project and progress</div>
 
 <div id="statusbar">Ready.</div>
 
