@@ -157,7 +157,7 @@
         <option value="remaining">Remaining</option>
       </select>
       <button class="btn" id="btn-resort" disabled title="Sort by what remains now. The rows stay where they are while you place parts">Re-sort</button>
-      <input type="text" id="bom-search" placeholder="Filter by ref, name, part number or note&hellip;" autocomplete="off" disabled>
+      <input type="text" id="bom-search" placeholder="Filter by ref, name&hellip; (Enter finds a ref)" title="Shows the BOM rows with this text in their refs, name, part number or notes. Type the whole designator of a part and press Enter to find it on the board: it switches to the side the part is on, and zooms to it. This works for parts that are not in the BOM too, such as test points" autocomplete="off" disabled>
       <button class="btn active-side" id="btn-search-sn" disabled title="When enabled, search includes Part Numbers (MPN, SKU), notes and issue flags. Disable for exact Value searching (e.g. 1R).">Include PN</button>
       <button class="btn active-side" id="btn-search-refs" disabled title="When enabled, search includes component designators (R1, C3, U5…). Disable to search only by component value/name.">Include Refs</button>
     </div>

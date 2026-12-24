@@ -460,12 +460,19 @@ class WebServer:
                 if not self._placement.has_unit(unit):
                     unit = self._placement.active_unit
                 bounds = {k: list(v) for k, v in model.component_bounds.items()}
+                in_bom = {d for entry in model.bom for d in entry.designators}
                 return jsonify({
                     "loaded": True,
                     "board_name": model.board_name,
                     **shared,
                     **self._build_dict(unit),
                     "bounds": bounds,
+                    # The extent of each part, where several share a designator
+                    "instances": {d: boxes for d in bounds
+                                  if len(boxes := model.instance_bounds(d)) > 1},
+                    # Side of the parts that are not in the BOM (null: not known)
+                    "other_sides": {d: model.designator_side(d) for d in bounds
+                                    if d not in in_bom},
                     "variants": list(self._variants.keys()),
                     "viewbox": list(model.viewbox),
                     # Looks of the note markers: the plain one, then each flag's by severity
@@ -706,6 +713,8 @@ class WebServer:
                 if now_placed is None:
                     unit = data.get("unit", self._placement.active_unit)
                     now_placed = desig not in self._placement.unit_placed(unit)
+                if now_placed and not any(desig in entry.designators for entry in self._bom):
+                    return jsonify({"ok": False, "error": "not in the BOM"})
                 reply = self._place([desig], now_placed, data)
                 return jsonify({**reply, "designator": desig,
                                 "bom_row": next(iter(reply["bom_rows"]), None)})

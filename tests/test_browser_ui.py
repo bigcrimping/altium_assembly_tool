@@ -154,6 +154,106 @@ class Bom(PageTest):
         self.assertEqual(set(self.highlighted(page)), {"C2", "R3"})
 
 
+class Find(PageTest):
+    STATUS = "statusbar.textContent"
+
+    def find(self, page: Page, text: str) -> None:
+        page.js("searchInput.focus(); searchInput.select()")
+        page.type(text)
+        page.key("Enter")
+
+    def test_one_part(self):
+        page = self.loaded_page()
+        page.js("bomBody.children[0].click()")
+        whole = page.js("view.scale")
+        self.find(page, " r4 ")
+        self.assertEqual(self.highlighted(page), {"R4": "#CC79A7"})
+        self.assertEqual((page.js("state.side"), page.js("state.step")), ("BOTTOM", -1))
+        self.assertGreater(page.js("view.scale"), whole * 1.5)
+        self.assertEqual(page.js(self.STATUS), "R4 — bottom side — 10k")
+        self.assertEqual(page.js(f"{self.ROWS}"), ["10k"])
+        self.assertTrue(page.js("bomBody.children[4].classList.contains('flash')"))
+        self.assertEqual(page.js("labelEls.map(el => el.textContent)"), ["R4"])
+        self.assertEqual(page.js("[detailsRef, document.getElementById('details-side').textContent]"),
+                         ["R4", "Bottom"])
+        page.js("document.getElementById('btn-top').click()")
+        self.assertEqual(self.highlighted(page), {})
+        page.js("document.getElementById('btn-bot').click()")
+        self.assertEqual(self.highlighted(page), {"R4": "#CC79A7"})
+        x, y = self.middle(page, "R4")
+        page.click(x, y, count=2)
+        page.wait("state.placed.has('R4')")
+        self.assertEqual(page.js("state.found"), "R4")
+
+    def test_a_part_that_is_not_in_the_bom(self):
+        page = self.loaded_page()
+        self.find(page, "tp1")
+        self.assertEqual((page.js("state.side"), self.highlighted(page)),
+                         ("BOTTOM", {"TP1": "#CC79A7"}))
+        self.assertEqual(page.js(self.STATUS), "TP1 — bottom side — not in the BOM")
+        self.assertEqual(page.js("document.getElementById('details-side').textContent"), "Bottom")
+        page.click(*self.middle(page, "TP1"), count=2)
+        page.wait(f"{self.STATUS}.includes('cannot be placed')")
+        self.assertEqual((self.placed(page), self.server._placement.placed), (set(), set()))
+
+    def test_parts_that_share_a_designator(self):
+        self.board.write_bytes(board_bytes(rename={"R2": "R1"}))
+        page = self.loaded_page()
+        self.find(page, "R1")
+        self.assertEqual(page.js("labelEls.map(el => +el.getAttribute('x'))"), [10, 20])
+        self.assertIn("2 parts have this designator", page.js(self.STATUS))
+
+    def test_other_text_only_filters(self):
+        page = self.loaded_page()
+        for text in ("10k", "constructor"):
+            self.find(page, text)
+            page.wait(f"{self.STATUS}.startsWith('Search: ')")
+            self.assertIsNone(page.js("state.found"))
+
+    def test_what_ends_it(self):
+        page = self.loaded_page()
+        self.server._placement.add_unit("B")
+        page.js("fetchChanges()")
+        matches = {"R1", "R2"}
+        for act, after in (
+            ("searchInput.value = 'R1 '; searchInput.dispatchEvent(new Event('input'))", matches),
+            ("bomBody.children[4].click()", matches), ("stepBy(1)", matches),
+            ("stepBy(-1)", matches), ("placeRow()", matches), ("stepUnplaced(1)", matches),
+            ("clearSelection()", matches), ("toggleDnpView()", set()),
+            ("selectUnit(state.units.find(u => u.id !== state.unit).id)", matches),
+            ("variantSelect.value = 'Low cost'; variantSelect.dispatchEvent(new Event('change'));"
+             " placementQueue", {"R1"}),
+            ("fetchData().then(applyData)", {"R1"}),
+        ):
+            with self.subTest(act):
+                self.find(page, "R1")
+                self.assertEqual(set(self.highlighted(page)), {"R1"})
+                self.assertFalse(page.js("state.dnpView"))
+                page.js(act)
+                page.wait("state.found === null")
+                self.placed(page)  # wait for the change
+                self.assertEqual((set(self.highlighted(page)), self.placed(page)), (after, set()))
+                self.assertNotIn("top side", page.js(self.STATUS))
+
+    def test_escape_closes_the_card_first(self):
+        page = self.loaded_page()
+        self.find(page, "R1")
+        page.key("Escape")
+        self.assertEqual(page.js("[detailsRef, state.found]"), [None, "R1"])
+        page.key("Escape")
+        self.assertEqual(set(self.highlighted(page)), {"R1", "R2"})
+        self.assertTrue(page.js(self.STATUS).startswith("Search: "))
+
+    def test_it_is_not_shared_with_other_pages(self):
+        first, second = self.loaded_page(), self.loaded_page()
+        self.find(first, "R4")
+        second.js("bomBody.children[5].click()")
+        second.js("placeRow()")
+        first.wait("state.placed.has('R3')")
+        self.assertEqual((first.js("state.found"), second.js("state.found")), ("R4", None))
+        self.assertEqual(second.js("state.side"), "TOP")
+
+
 class Board(PageTest):
     def test_double_click_and_details(self):
         page = self.loaded_page()

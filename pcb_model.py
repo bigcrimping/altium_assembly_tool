@@ -230,6 +230,7 @@ class PcbModel:
         # designator → per-instance bboxes (one per data-component-uid)
         self._instance_bounds: dict[str, list[tuple[float, float, float, float]]] = {}
         self._hidden_by_side: dict[str, frozenset[str]] = {}
+        self._other_sides: dict[str, str] = {}  # designator → side, of parts not in the BOM
         self._layer_index: _LayerIndex | None = None  # built on the first desktop draw
 
     # ------------------------------------------------------------------
@@ -279,6 +280,30 @@ class PcbModel:
     def designators(self) -> frozenset[str]:
         """Every part on the board, including those left out of the BOM."""
         return frozenset(part.designator for part in self._parts) | self.component_bounds.keys()
+
+    def find_designator(self, text: str) -> str | None:
+        """The part on the board whose designator is the text, whatever its case and the spaces
+        around it. One written exactly like the text comes before others that differ in case."""
+        wanted = text.strip()
+        if not wanted:
+            return None
+        designators = self.designators
+        if wanted in designators:
+            return wanted
+        return min((d for d in designators if d.strip().lower() == wanted.lower()), default=None)
+
+    def designator_side(self, designator: str) -> str | None:
+        """The side a part is on, "TOP" or "BOTTOM", also for one that is not in the BOM. None if
+        the board does not say. Of parts that share a designator, the last one counts, as in
+        the BOM."""
+        for side, others in (("TOP", "BOTTOM"), ("BOTTOM", "TOP")):
+            if designator in self.hidden_designators_for_side(others):
+                return side
+        return self._other_sides.get(designator)
+
+    def instance_bounds(self, designator: str) -> list[tuple[float, float, float, float]]:
+        """The extent of each part with this designator: a board can have several."""
+        return self._instance_bounds.get(designator, [])
 
     def _find_parts(self, rows: Iterable[tuple[str, str]]) -> list[list[int]]:
         """Indexes in _parts of the part each (designator, UniqueId) of a variant is for.
@@ -648,11 +673,16 @@ class PcbModel:
 
     def _build_bom(self) -> None:
         self._parts = []
+        self._other_sides = {}
         for comp in self._pcbdoc.components:
             kind = getattr(comp, "component_kind", None)
             if kind is not None:
                 kind_val = kind.value if hasattr(kind, "value") else int(kind)
                 if kind_val in _BOM_EXCLUDE_KIND_VALUES:
+                    layer = str(getattr(comp, "layer", None) or "").upper()
+                    side = next((side for side in ("TOP", "BOTTOM") if side in layer), None)
+                    if side is not None:
+                        self._other_sides[comp.designator] = side
                     continue
 
             params = comp.parameters or {}

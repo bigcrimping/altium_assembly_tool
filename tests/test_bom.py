@@ -5,12 +5,44 @@ import unittest
 
 import support  # noqa: F401  (first, see there)
 from bom_order import ASSEMBLY_RULES, ORDERS, assembly_rank, ordered, positions
-from fixtures import ROWS, component, make_bom, make_model
+from fixtures import ROWS, Part, component, make_bom, make_model
 from pcb_model import NO_COMMENT, BomEntry, _natural_key
 
 
 def rows(*components) -> list[tuple[str, list[str]]]:
     return [(entry.comment, entry.designators) for entry in make_bom(*components)]
+
+
+class OnePart(unittest.TestCase):
+    """Finding a part by its designator, and the side it is on."""
+
+    def setUp(self):
+        self.model = make_model()
+
+    def test_find(self):
+        for text, want in {"U1": "U1", "u1": "U1", "  tp1 ": "TP1", "mh1": "MH1", "R": None,
+                           "U1 U2": None, "10k": None, "": None, "  ": None}.items():
+            with self.subTest(text):
+                self.assertEqual(self.model.find_designator(text), want)
+
+    def test_designators_that_differ_in_case(self):
+        model = make_model([Part(component("r1"), 10, 10), Part(component("R1"), 30, 10)])
+        self.assertEqual([model.find_designator(text) for text in ("r1", "R1")], ["r1", "R1"])
+
+    def test_side(self):
+        for designator, side in {"C1": "TOP", "C3": "BOTTOM", "U2": "BOTTOM", "MH1": "TOP",
+                                 "TP1": "BOTTOM", "nowhere": None}.items():
+            with self.subTest(designator):
+                self.assertEqual(self.model.designator_side(designator), side)
+
+    def test_a_side_that_is_not_known_is_not_made_up(self):
+        model = make_model([Part(component("X1", kind=1, layer=""), 10, 10)])
+        self.assertEqual((model.find_designator("x1"), model.designator_side("X1")), ("X1", None))
+
+    def test_parts_that_share_a_designator(self):
+        model = make_model([Part(component("R1"), 10, 10), Part(component("R1"), 50, 10)])
+        self.assertEqual(model.instance_bounds("R1"), [(8, 9, 12, 11), (48, 9, 52, 11)])
+        self.assertEqual(model.instance_bounds("R2"), [])
 
 
 class Grouping(unittest.TestCase):

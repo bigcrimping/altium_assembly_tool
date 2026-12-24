@@ -453,6 +453,219 @@ class Search(QtTest):
         self.assertEqual(self.highlighted(self.w)[0], {"R1", "R2"})
 
 
+class Find(QtTest):
+    """Enter in the filter box finds the part with the designator in it."""
+
+    def setUp(self):
+        super().setUp()
+        write_project(self.dir, current="Full")
+        self.w = self.loaded_window()
+
+    def find(self, text: str) -> None:
+        self.w._search_box.setFocus()
+        self.w._search_box.selectAll()
+        QTest.keyClicks(self.w._search_box, text)
+        self.key(self.w, KEY.Key_Return)
+
+    def view(self) -> str:
+        return self.w._view_side
+
+    def card(self) -> dict[str, str]:
+        return dict(self.w._details.part.fields)
+
+    def shown_around(self, viewer, designator: str) -> bool:
+        """Whether the view is zoomed in on a part, with some room around it."""
+        x0, y0, x1, y1 = self.w._model.component_bounds[designator]
+        vx, vy = self.w._model.viewbox_origin
+        area = viewer.viewport().geometry()
+        corners = [viewer.item_to_view(x - vx, y - vy) for x in (x0 - 3, x1 + 3)
+                   for y in (y0 - 3, y1 + 3)]
+        return not viewer._fitted and all(area.contains(corner) for corner in corners)
+
+    def test_only_that_part_is_highlighted(self):
+        w = self.w
+        w._select_row(0)
+        w._btn_auto_zoom.setChecked(False)
+        self.find("  r1 ")
+        self.assertEqual(self.highlighted(w), ({"R1"}, SEARCH_HIGHLIGHT_COLOR))
+        self.assertIn(">R1</text>", w._viewers["TOP"]._markers_svg)
+        self.assertTrue(self.shown_around(w._viewers["TOP"], "R1"))
+        self.assertEqual((w._current_index, w._bom_table.selectedItems()), (-1, []))
+        self.assertEqual(self.names(w), ["10k"])
+        self.assertEqual(w._bom_table.item(4, 0).background().color().name(), "#ffc800")  # flash
+        self.assertEqual(self.message(w), "R1 — top side — 10k")
+        self.assertTrue(w._details.isVisible())
+        self.assertEqual((w._details.part.designator, self.card()["Side"]), ("R1", "Top"))
+        self.assertEqual(w._search_box.selectedText(), w._search_box.text())
+        self.assertIs(QApplication.focusWidget(), w._search_box)
+        self.assertFalse(w._btn_auto_zoom.isChecked())
+        w._btn_labels.click()
+        self.assertNotIn(">R1</text>", w._viewers["TOP"]._markers_svg)
+
+    def test_the_search_may_still_be_waiting(self):
+        self.w._search_box.setText("U1")
+        self.key(self.w, KEY.Key_Enter, widget=self.w._search_box)
+        self.assertFalse(self.w._filter_timer.isActive())
+        self.assertEqual((self.names(self.w), self.message(self.w)),
+                         (["MCU"], "U1 — top side — MCU"))
+
+    def test_other_text_only_filters(self):
+        w = self.w
+        w._select_row(0)
+        for text in ("10k", "R", "R1 R2", " ", "nothing like this"):
+            with self.subTest(text):
+                self.find(text)
+                self.wait_for(lambda: not w._filter_timer.isActive(), "the search")
+                self.assertEqual((w._found, w._current_index, w._details.part), (None, 0, None))
+        w._on_clear_selection()
+        self.find("10k")
+        self.wait_for(lambda: not w._filter_timer.isActive(), "the search")
+        self.assertEqual(self.message(w), "Search: 1 row, 3 parts (2 on this side)")
+        self.assertEqual(self.errors, [])
+
+    def test_without_a_board(self):
+        window = self.window()
+        window._search_box.setText("R1")
+        self.key(window, KEY.Key_Return, widget=window._search_box)
+        self.assertIsNone(window._found)
+
+    def test_it_switches_to_the_side_of_the_part(self):
+        w = self.w
+        self.find("r4")
+        self.assertEqual((self.view(), w._btn_bottom_view.isChecked()), ("BOTTOM", True))
+        self.assertEqual(self.highlighted(w, "BOTTOM"), ({"R4"}, SEARCH_HIGHLIGHT_COLOR))
+        self.assertTrue(self.shown_around(w._viewers["BOTTOM"], "R4"))
+        self.assertIs(w._details.parent(), w._viewers["BOTTOM"])
+        self.assertEqual(self.message(w), "R4 — bottom side — 10k")
+        self.find("R1")
+        self.assertEqual((self.view(), w._btn_top_view.isChecked()), ("TOP", True))
+        w._btn_bottom_view.click()
+        self.assertEqual((w._found, self.highlighted(w, "BOTTOM")[0]), ("R1", set()))
+        w._btn_top_view.click()
+        self.assertEqual(self.highlighted(w)[0], {"R1"})
+        self.assertEqual(self.message(w), "R1 — top side — 10k")
+
+    def test_both_sides_stays(self):
+        w = self.w
+        w._btn_both_view.click()
+        self.process()
+        for text in ("R4", "TP1"):
+            with self.subTest(text):
+                self.find(text)
+                self.assertEqual(self.view(), main.BOTH)
+                self.assertEqual([self.highlighted(w, side)[0] for side in ("TOP", "BOTTOM")],
+                                 [set(), {text}])
+                self.assertTrue(w._viewers["TOP"]._fitted)
+                self.assertTrue(self.shown_around(w._viewers["BOTTOM"], text))
+                self.assertIs(w._details.parent(), w._viewers["BOTTOM"])
+
+    def test_a_part_that_is_not_in_the_bom(self):
+        w = self.w
+        w._btn_auto_save.setChecked(True)
+        state = self.board.with_suffix(".popstate.json")
+        before = state.read_bytes()
+        for text, side, view in (("tp1", "bottom", "BOTTOM"), ("mh1", "top", "TOP")):
+            with self.subTest(text):
+                self.find(text)
+                name = text.upper()
+                self.assertEqual((self.view(), self.names(w)), (view, []))
+                self.assertEqual(self.highlighted(w, view)[0], {name})
+                self.assertEqual(self.message(w), f"{name} — {side} side — not in the BOM")
+                self.assertEqual((self.card()["Side"], self.card()["BOM row"]),
+                                 (side.title(), "Not in the BOM"))
+                self.click_part(w, name, view, double=True)
+                self.assertIn("cannot be placed", self.message(w))
+        self.assertEqual((w._placement.placed, w._undo, w._placement.is_modified),
+                         (set(), [], False))
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_parts_that_share_a_designator(self):
+        self.open(self.w, write_board(self.dir, "twins", rename={"R2": "R1"}))
+        self.find("r1")
+        self.assertEqual(self.highlighted(self.w)[0], {"R1"})
+        self.assertEqual(self.w._viewers["TOP"]._markers_svg.count(">R1</text>"), 2)
+        self.assertTrue(self.shown_around(self.w._viewers["TOP"], "R1"))  # both of them
+        self.assertEqual(self.message(self.w),
+                         "R1 — top side — 10k — 2 parts have this designator")
+
+    def test_a_part_that_is_not_fitted(self):
+        self.w._combo_variant.setCurrentText("Low cost")
+        self.find("R3")
+        self.assertEqual(self.message(self.w), "R3 — top side — 1k — DNP, not fitted")
+        self.assertIn("do not fit", self.card()["Status"])
+
+    def test_double_click_places_as_in_a_search(self):
+        self.find("R1")
+        self.click_part(self.w, "R1", double=True)
+        self.assertEqual((self.w._placement.placed, self.w._found), ({"R1"}, "R1"))
+        self.assertEqual(self.card()["Status"], "Placed")
+        self.click_part(self.w, "R2", double=True)
+        self.assertEqual(self.w._placement.placed, {"R1", "R2"})
+        self.w._undo_toggle()
+        self.assertEqual((self.w._placement.placed, self.w._found), ({"R1"}, "R1"))
+
+    def test_what_ends_it(self):
+        w = self.w
+        w._change_units(lambda: w._placement.add_unit("B"))
+        matches = {"R1", "R2"}
+        for name, act, after in (
+            ("edit", lambda: w._search_box.setText("R1 "), matches),
+            ("empty", lambda: w._search_box.clear(), set()),
+            ("row", lambda: w._select_row(4), matches),
+            ("click on a row", lambda: w._bom_table.setCurrentCell(4, 0), matches),
+            ("next", lambda: self.key(w, KEY.Key_Down), matches),
+            ("previous", lambda: self.key(w, KEY.Key_Up), matches),
+            ("place row", w._on_place_row, matches),
+            ("next unplaced", w._btn_next_unplaced.click, matches),
+            ("previous unplaced", lambda: w._on_step_unplaced(-1), matches),
+            ("clear", w._btn_clear.click, matches),
+            ("unit", w._btn_prev_unit.click, matches),
+            ("variant", lambda: w._combo_variant.setCurrentText("Low cost"), {"R1"}),  # in a row of its own
+            ("DNP", w._btn_dnp_view.click, {"C2", "R3"}),
+            ("board", lambda: self.open(w), matches),
+        ):
+            with self.subTest(name):
+                self.find("R1")
+                self.assertEqual((w._found, self.highlighted(w)[0]), ("R1", {"R1"}))
+                self.assertFalse(w._dnp_view)
+                act()
+                self.assertIsNone(w._found)
+                self.assertEqual(self.highlighted(w)[0], after)
+                self.assertNotIn("R1 — top", self.message(w))
+                self.assertEqual(w._placement.placed, set())
+
+    def test_escape_closes_the_card_first(self):
+        w = self.w
+        self.find("R1")
+        self.key(w, KEY.Key_Escape)
+        self.assertEqual((w._details.part, w._found), (None, "R1"))
+        self.key(w, KEY.Key_Escape)
+        self.assertEqual((w._found, self.highlighted(w)[0]), (None, {"R1", "R2"}))
+        self.assertIn("Search: 1 row", self.message(w))
+
+    def test_what_does_not_end_it(self):
+        w = self.w
+        self.find("R1")
+        zoom = self.zoom(w._viewers["TOP"])
+        w._btn_auto_zoom.setChecked(True)
+        for act in (w._btn_hide_fitted.click, w._btn_search_refs.click, w._btn_silkscreen.click,
+                    lambda: self.key(w, KEY.Key_Return, widget=w._search_box)):
+            act()
+            self.process()
+            self.assertEqual((w._found, self.highlighted(w)[0]), ("R1", {"R1"}))
+            self.assertEqual(self.message(w), "R1 — top side — 10k")
+        self.assertAlmostEqual(self.zoom(w._viewers["TOP"]), zoom, places=6)
+        w._combo_order.setCurrentIndex(w._combo_order.findData("name"))
+        self.assertEqual(self.highlighted(w)[0], {"R1"})
+
+    def test_it_leaves_the_dnp_view(self):
+        w = self.w
+        w._btn_dnp_view.click()
+        self.find("U1")
+        self.assertEqual((w._dnp_view, w._btn_dnp_view.isChecked()), (False, False))
+        self.assertEqual(self.highlighted(w)[0], {"U1"})
+
+
 class Variants(QtTest):
     def setUp(self):
         super().setUp()

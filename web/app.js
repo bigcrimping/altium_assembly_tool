@@ -6,6 +6,8 @@ const state = {
   side: 'TOP',
   bom: [],           // rows in the order shown. The server knows a row by its .index instead
   bounds: {},        // { "R1": [x0,y0,x1,y1], ... }
+  instances: new Map(),   // designator → [[x0,y0,x1,y1], ...] where several parts share it
+  otherSides: new Map(),  // side ('TOP', 'BOTTOM' or null) of the parts that are not in the BOM
   placed: new Set(),
   units: [],         // [{id, label, done}] of the build, in order
   unitsTotal: 0,     // BOM parts per unit, which `done` counts towards
@@ -34,11 +36,15 @@ const state = {
   silkscreenView: false, // show silkscreen layer outlines/text
   searchHits: null, // parts of the rows shown by an active search (null: no search or no match)
   searchRowCount: 0,
+  found: null,      // the part that Enter in the filter box found: the only one highlighted,
+                    // until something else is to be. No row is selected then, and dnpView is off
 };
 
 // Designators currently highlighted on the board: every DNP part when the DNP view is
-// on, else the selected BOM row's components, else the search matches (or null for none).
+// on, else the selected BOM row's components, else the part that was found, else the search
+// matches (or null for none).
 function activeDesignators() {
+  if (state.found !== null) return [state.found];
   if (state.dnpView) {
     if (!state.dnp.size) return null;
     const out = [];
@@ -51,7 +57,8 @@ function activeDesignators() {
   return state.searchHits;
 }
 
-// Whether the board shows the search matches: a selected row or the DNP view wins.
+// Whether the board shows the search matches, or the part that was found: a selected row or
+// the DNP view wins.
 function searchDrivesView() {
   return state.step < 0 && !state.dnpView;
 }
@@ -110,7 +117,10 @@ async function init() {
 }
 
 function applyData(data) {
+  forgetFound();
   state.bounds = data.bounds;
+  state.instances = new Map(Object.entries(data.instances));
+  state.otherSides = new Map(Object.entries(data.other_sides));
   state.placed = new Set(data.placed);
   state.dnp    = new Set(data.dnp);
   state.variant = data.active_variant;
@@ -543,6 +553,7 @@ async function follow(resp, apply) {
 // Show the unit and variant in a reply that has everything about them.
 async function followBuild(resp, resort = false) {
   if (resp.revision < state.revision || resp.board !== state.board) {  // out of date by now
+    if (resp.active_unit !== state.unit) forgetFound();
     state.unit = resp.active_unit;
     await fetchChanges();
   } else {
@@ -721,6 +732,7 @@ variantSelect.addEventListener('change', () => {
 function showBuild(resp, resort = false) {
   const selected = state.step >= 0 ? state.bom[state.step].key : null;
   const scroller = document.getElementById('bom-scroll'), scrollTop = scroller.scrollTop;
+  if (resp.active_unit !== state.unit || resp.active_variant !== state.variant) forgetFound();
   if (resp.active_unit !== state.unit) {  // the steps are about the other unit
     undoStack.length = 0;
     redoStack.length = 0;
@@ -1017,6 +1029,7 @@ function toggleDnpView() {
   setDnpButton();
   if (state.dnpView) {
     // Whole-board DNP set drives the view — drop any single-row selection.
+    forgetFound();
     state.step = -1;
     markSelectedRow(null);
     updateNavigation();
@@ -1036,10 +1049,84 @@ function toggleDnpView() {
 let filterTimer = 0;
 searchInput.addEventListener('input', () => {
   if (filterTimer) clearTimeout(filterTimer);
-  filterTimer = setTimeout(onFiltersChanged, 120);
+  if (state.found === null) {
+    filterTimer = setTimeout(onFiltersChanged, 120);
+    return;
+  }
+  // No debounce: the old matches would light up until the new ones do
+  forgetFound();
+  applyRowFilters();
+  refreshBoard();
+  if (state.autoZoom) autoZoomNow();
+  showSearchStatus();
 });
 
+searchInput.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.isComposing || !state.loaded) return;
+  const desig = findDesignator(searchInput.value);
+  if (desig !== null) findPart(desig);
+});
+
+// ── Finding one part ──────────────────────────────────────────────────────────
+let foundMessage = '';  // what the status bar says about the found part
+
+// The part on the board whose designator is the text, whatever its case and the spaces around
+// it, or null. Mirror of PcbModel.find_designator in pcb_model.py.
+function findDesignator(text) {
+  const wanted = text.trim();
+  if (!wanted) return null;
+  const all = new Set([...Object.keys(state.bounds), ...state.bom.flatMap(row => row.designators)]);
+  if (all.has(wanted)) return wanted;
+  return [...all].filter(d => d.trim().toLowerCase() === wanted.toLowerCase()).sort()[0] ?? null;
+}
+
+// Highlight one part, wherever it is, and zoom to it.
+function findPart(desig) {
+  state.step = -1;
+  if (state.dnpView) { state.dnpView = false; setDnpButton(); }
+  markSelectedRow(null);
+  state.found = desig;
+  if (filterTimer) applyRowFilters();  // the table shows what matches the text, as without Enter
+  updateNavigation();
+  const side = sideOf(desig);
+  if (side && side !== state.side) setSide(side);
+  else refreshBoard();
+  fitSelection();
+  const box = boardContainer.getBoundingClientRect();
+  identify(desig, box.left + box.width / 2, box.top + box.height / 2);  // where the part is now
+
+  const row = rowOf(desig), count = boxesOf(desig).length;
+  const parts = [desig];
+  if (side) parts.push(side.toLowerCase() + ' side');
+  parts.push(row ? row.comment : 'not in the BOM');
+  if (state.dnp.has(desig)) parts.push('DNP, not fitted');
+  if (count > 1) parts.push(`${count} parts have this designator`);
+  if (!count) parts.push('nothing to see on the board');
+  foundMessage = parts.join(' — ');
+  setStatus(foundMessage);
+  searchInput.select();  // so that the next one can be typed right away
+}
+
+// Have no found part, nor its message. The caller refreshes the board.
+function forgetFound() {
+  if (state.found === null) return;
+  state.found = null;
+  if (statusbar.textContent === foundMessage) setStatus('');
+}
+
+// Go back from the found part, if there is one, to what matches the filter box.
+function leaveFound() {
+  if (state.found === null) return;
+  forgetFound();
+  refreshBoard();
+  if (state.autoZoom) autoZoomNow();
+  showSearchStatus();
+}
+
+const rowOf = desig => state.bom.find(row => row.designators.includes(desig));
+
 function clearSelection() {
+  forgetFound();
   state.step = -1;
   if (state.dnpView) { state.dnpView = false; setDnpButton(); }
   markSelectedRow(null);
@@ -1083,6 +1170,7 @@ function stepBy(dir) {
   if (filterTimer) applyRowFilters();  // don't step by an out-of-date filter
   const idx = visibleRowFrom(dir);
   if (idx >= 0) selectStep(idx);
+  else leaveFound();
 }
 
 // Parts of a BOM row still to be placed on the viewed side (DNP excluded).
@@ -1102,6 +1190,7 @@ function stepUnplaced(dir) {
   if (!state.loaded) return;
   const idx = unplacedRowFrom(dir);
   if (idx < 0) {
+    leaveFound();
     setStatus(`No more unplaced rows ${dir > 0 ? 'below' : 'above'} on this side`);
     return;
   }
@@ -1279,8 +1368,8 @@ function rowMatchesQuery(row, terms) {
 function onFiltersChanged() {
   const before = state.searchHits;
   applyRowFilters();
-  if (state.autoZoom && searchDrivesView() && !sameParts(before, state.searchHits)) autoZoomNow();
-  if (searchInput.value.trim()) showSearchStatus();
+  if (state.autoZoom && searchDrivesView() && state.found === null && !sameParts(before, state.searchHits)) autoZoomNow();
+  if (searchInput.value.trim()) showSearchStatus();  // but not over that of a found part
   else if (statusbar.textContent.startsWith('Search:')) setStatus('Search cleared');
 }
 
@@ -1288,9 +1377,10 @@ function sameParts(a, b) {
   return a === b || (!!a && !!b && a.length === b.length && a.every((d, i) => d === b[i]));
 }
 
-// Say what an active search highlights on the board, if it does.
+// Say what an active search highlights on the board, if it does. A found part has a message of
+// its own.
 function showSearchStatus() {
-  if (!state.loaded || !searchDrivesView() || !searchInput.value.trim()) return;
+  if (!state.loaded || state.found !== null || !searchDrivesView() || !searchInput.value.trim()) return;
   const hits = state.searchHits;
   if (!hits) { setStatus('Search: no matching rows'); return; }
   const rows = state.searchRowCount, hidden = state.hidden[state.side];
@@ -1302,7 +1392,15 @@ function showSearchStatus() {
 // Hide rows per Hide Fitted, Issues Only and the search box, and highlight the parts of the rows a
 // search leaves.
 function applyRowFilters() {
-  if (filterTimer) { clearTimeout(filterTimer); filterTimer = 0; }
+  // Typing that was still waiting for its delay is applied here, so say what it matches as well:
+  // a change from another window can get in before the delay is over.
+  const typed = filterTimer !== 0;
+  if (typed) { clearTimeout(filterTimer); filterTimer = 0; }
+  filterRows();
+  if (typed && searchInput.value.trim()) showSearchStatus();
+}
+
+function filterRows() {
   const terms = queryTerms(searchInput.value);
   const matched = [];
   state.bom.forEach((row, idx) => {
@@ -1333,6 +1431,7 @@ function selectStep(idx) {
   const wasDnp = state.dnpView;
   if (idx === state.step && !wasDnp) return;
   if (wasDnp) { state.dnpView = false; setDnpButton(); }
+  forgetFound();
   state.step = idx;
   const tr = bomBody.children[idx];
   markSelectedRow(tr);
@@ -1447,6 +1546,11 @@ function applySideFlip() {
 }
 
 // ── Placed / DNP markers + designator labels ──────────────────────────────────
+// The extent of each part with a designator: a board can have several.
+function boxesOf(desig) {
+  return state.instances.get(desig) || (Object.hasOwn(state.bounds, desig) ? [state.bounds[desig]] : []);
+}
+
 function updateMarkers() {
   const svg = boardTransform.querySelector('svg');
   if (!svg) return;
@@ -1463,10 +1567,10 @@ function updateMarkers() {
   if (!active) return;
   active.forEach(desig => {
     if (hidden.has(desig)) return;
-    const b = state.bounds[desig];
-    if (!b || b.length < 4) return;
-    if (state.placed.has(desig))   addPlacedMarker(svg, b);
-    else if (state.dnp.has(desig)) addDnpMarker(svg, b);
+    boxesOf(desig).forEach(b => {
+      if (state.placed.has(desig))   addPlacedMarker(svg, b);
+      else if (state.dnp.has(desig)) addDnpMarker(svg, b);
+    });
   });
 }
 
@@ -1523,9 +1627,7 @@ function updateLabels() {
   const hidden = state.hidden[state.side] || new Set();
   const active = (activeDesignators() || []).filter(d => !hidden.has(d));
   if (searchDrivesView() && active.length > SEARCH_LABEL_LIMIT) return;
-  active.forEach(desig => {
-    const b = state.bounds[desig];
-    if (!b || b.length < 4) return;
+  active.flatMap(desig => boxesOf(desig).map(b => [desig, b])).forEach(([desig, b]) => {
     const [x0, y0, x1, y1] = b;
     const w = x1 - x0, h = y1 - y0;
     // Fit within the part: scale to the short side, shrink for long refs,
@@ -1626,7 +1728,7 @@ function updateDetails() {
   set('details-variant', substitute && substitute.details);  // most parts have none
   ['details-variant', 'details-variant-label'].forEach(id =>
     document.getElementById(id).classList.toggle('hidden', !substitute));
-  set('details-side', idx < 0 ? '' : row.bot_refs.includes(detailsRef) ? 'Bottom' : 'Top');
+  set('details-side', { TOP: 'Top', BOTTOM: 'Bottom' }[sideOf(detailsRef)]);
   set('details-row', idx < 0 ? 'Not in the BOM' : `${idx + 1} (quantity ${row.quantity})`);
   document.getElementById('btn-copy-pn').classList.toggle('hidden', !row.part_number);
   [['details-note', state.partNotes[detailsRef]],
@@ -1947,6 +2049,10 @@ function forgetSteps(designators) {
 function onSvgDblClick(e) {
   const desig = componentFromElement(e.target) || componentFromPoint(e.clientX, e.clientY);
   if (!desig) return;
+  if (!rowOf(desig) && !state.placed.has(desig)) {
+    setStatus(`${desig} is not in the BOM, so it cannot be placed`);
+    return;
+  }
   const { step, side, bom } = state;
   return inOrder(async () => {
     // The step is that of the click, unless the variant was changing: its rows are gone
@@ -2035,6 +2141,7 @@ function advanceFrom(row) {
 // Mark the current row's parts on the viewed side placed, then advance.
 function placeRow() {
   return inOrder(async () => {
+    leaveFound();
     const { step, side } = state;
     if (!state.loaded || state.dnpView || step < 0) return;
     const comment = state.bom[step].comment;
@@ -2055,7 +2162,9 @@ function placeRow() {
 }
 
 // ── Undo / redo ───────────────────────────────────────────────────────────────
+// The side a part is on, null if that is not known.
 function sideOf(desig) {
+  if (state.otherSides.has(desig)) return state.otherSides.get(desig);
   // hidden.TOP = hidden when viewing TOP = bottom-side parts
   return state.hidden.TOP.has(desig) ? 'BOTTOM' : 'TOP';
 }
@@ -2141,7 +2250,9 @@ function fitSelection() {
     [ex0, ex1] = [vbw - ex1, vbw - ex0];
   }
   const ey0 = y0 - vby, ey1 = y1 - vby;
-  const pad = Math.max(ex1 - ex0, ey1 - ey0) * 0.15 + 1;
+  const size = Math.max(ex1 - ex0, ey1 - ey0);
+  const pad = state.found === null ? size * 0.15 + 1
+    : Math.min(size / 2 + 5, Math.max(...state.viewbox.slice(2)) / 4);  // with its neighbours
   const rx0 = ex0 - pad, ry0 = ey0 - pad;
   const rw = (ex1 - ex0) + 2 * pad, rh = (ey1 - ey0) + 2 * pad;
   const cW = boardContainer.clientWidth, cH = boardContainer.clientHeight;
@@ -2264,7 +2375,10 @@ function isShortcut(e, key) {
 document.addEventListener('keydown', e => {
   if (noteDialog.open) return;  // the keys are for the editor; Escape closes it by itself
   if (e.key === 'Escape' && !exportMenu.classList.contains('hidden')) showExportMenu(false);
-  else if (e.key === 'Escape' && loadOverlay.classList.contains('hidden')) closeDetails();
+  else if (e.key === 'Escape' && loadOverlay.classList.contains('hidden')) {
+    if (detailsRef !== null) closeDetails();
+    else leaveFound();
+  }
   if (e.target.tagName === 'INPUT') return;
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {

@@ -1,17 +1,20 @@
 """fixtures.py — A made-up board, its files and its project. Needs neither Qt nor Flask, and
 does not need altium_monkey: the board is given as what altium_monkey makes of a file.
 
-The board, seen from the top (mm). C3, R4 and U2 are on the bottom; MH1 is not for the BOM.
+The board, seen from the top (mm). C3, R4, U2 and TP1 are on the bottom; MH1 and TP1
+are not for the BOM.
 
     C1 C2 C10 J1 J2        row  parts          name
     C3                      1   C1 C2 C3 C10   100n
     R1 R2 R3 R4  U1  U2     2   D1 D2          LED green 0603 (their description)
-    D1 D2            MH1    3   J1             (No Comment)
+    D1 D2      TP1   MH1    3   J1             (No Comment)
                             4   J2             (No Comment)
                             5   R1 R2 R4       10k
                             6   R3             1k
                             7   U1             MCU
                             8   U2             LDO
+
+Two parts with one designator: write_board(folder, rename={"R2": "R1"}).
 """
 from __future__ import annotations
 
@@ -73,6 +76,7 @@ BOARD: tuple[Part, ...] = (
     Part(component("U2", layer="BOTTOM", footprint="SOT223", Comment="LDO", MPN="LDO-33",
                    description="Regulator"), 80, 30, 8, 8),
     Part(component("MH1", footprint="HOLE", kind=1), 90, 50),
+    Part(component("TP1", layer="BOTTOM", footprint="TP", kind=5), 70, 50, 2, 2),
 )
 # (name, parts) of the BOM rows
 ROWS = (("100n", ["C1", "C2", "C3", "C10"]), ("LED green 0603", ["D1", "D2"]),

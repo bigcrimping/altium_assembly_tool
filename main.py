@@ -391,6 +391,10 @@ class MainWindow(QMainWindow):
 
         self._model: PcbModel | None = None
         self._current_index: int = -1
+        # The part that Enter in the filter box found: the only one highlighted, until something
+        # else is to be. No row is selected then, and the DNP view is off
+        self._found: str | None = None
+        self._found_message: str = ""  # what the status bar says about it
         self._dnp_view: bool = False  # show every DNP part board-wide (not a single BOM row)
         # "TOP", "BOTTOM" or BOTH. What is "on the viewed side" follows it everywhere: with
         # BOTH, that is every part.
@@ -705,7 +709,12 @@ class MainWindow(QMainWindow):
         self._btn_resort.setEnabled(self._combo_order.currentData() == REMAINING)
         bom_header.addWidget(self._btn_resort)
         self._search_box = QLineEdit()
-        self._search_box.setPlaceholderText("Filter by ref, name, part number or note…")
+        self._search_box.setPlaceholderText("Filter by ref, name, part number, note… (Enter finds a ref)")
+        self._search_box.setToolTip(
+            "Shows the BOM rows with this text. Type the whole designator of a part and press "
+            "Enter to find it on the board: it switches to the side the part is on, and zooms to "
+            "it. This works for parts that are not in the BOM too, such as test points"
+        )
         self._search_box.setClearButtonEnabled(True)
         self._search_box.setMinimumWidth(160)
         self._search_box.setMaximumWidth(420)
@@ -824,7 +833,7 @@ class MainWindow(QMainWindow):
         place_row.setAutoRepeat(False)  # holding the key must not run through the BOM
         QShortcut(QKeySequence("N"), self, lambda: self._on_step_unplaced(1))
         QShortcut(QKeySequence("Shift+N"), self, lambda: self._on_step_unplaced(-1))
-        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._details.close_card)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, self._on_escape)
         QShortcut(QKeySequence("Ctrl+0"), self, self._fit_view)
         for keys, action in ((QKeySequence.StandardKey.Undo, self._undo_toggle),
                              (QKeySequence.StandardKey.Redo, self._redo_toggle)):
@@ -855,7 +864,8 @@ class MainWindow(QMainWindow):
             button.toggled.connect(lambda checked, k=key: self._settings.setValue(k, checked))
         self._btn_hide_fitted.toggled.connect(self._on_filters_changed)
         self._btn_issues_only.toggled.connect(self._on_filters_changed)
-        self._search_box.textChanged.connect(lambda _text: self._filter_timer.start())
+        self._search_box.textChanged.connect(self._on_search_edited)
+        self._search_box.returnPressed.connect(self._on_search_entered)
         self._filter_timer.timeout.connect(self._on_filters_changed)
         self._btn_search_sn.toggled.connect(self._on_filters_changed)
         self._btn_search_refs.toggled.connect(self._on_filters_changed)
@@ -929,6 +939,7 @@ class MainWindow(QMainWindow):
         """Bring the BOM and the board in line with a newly selected variant."""
         if self._model is None:
             return
+        self._forget_found()
         bom, self._variant_note = self._model.apply_variant(self._variant)
         if bom is self._bom and self._combo_order.currentData() != REMAINING:
             # Same rows, only the DNP parts differ
@@ -1065,6 +1076,7 @@ class MainWindow(QMainWindow):
         self._btn_open.setEnabled(True)
 
         self._model = model
+        self._forget_found()
         self._current_index = -1
         self._dnp_view = False
         self._btn_dnp_view.blockSignals(True)
@@ -1203,6 +1215,7 @@ class MainWindow(QMainWindow):
         """Bring everything in line after the placed set was swapped for another one."""
         self._undo.clear()  # its steps are about the other one
         self._redo.clear()
+        self._forget_found()
         self._update_viewer()
         self._update_bom_colors()
 
@@ -1321,12 +1334,16 @@ class MainWindow(QMainWindow):
         row = self._visible_row_from(-1)
         if row is not None:
             self._select_row(row)
+        else:
+            self._leave_found()
 
     def _on_next(self) -> None:
         self._flush_search()
         row = self._visible_row_from(1)
         if row is not None:
             self._select_row(row)
+        else:
+            self._leave_found()
 
     def _unplaced_on_side(self, row: int) -> list[str]:
         """Parts of a BOM row still to be placed on the viewed side (DNP excluded)."""
@@ -1350,6 +1367,7 @@ class MainWindow(QMainWindow):
             return
         row = self._unplaced_row_from(step)
         if row is None:
+            self._leave_found()
             where = "below" if step > 0 else "above"
             self.statusBar().showMessage(f"No more unplaced rows {where}{self._on_side}")
             return
@@ -1361,6 +1379,7 @@ class MainWindow(QMainWindow):
 
     def _on_place_row(self) -> None:
         """Mark the current row's parts on the viewed side placed, then advance."""
+        self._leave_found()
         row = self._current_index
         if self._model is None or self._dnp_view or row < 0:
             return
@@ -1443,6 +1462,7 @@ class MainWindow(QMainWindow):
         if not self._active_bom or row < 0 or row == self._current_index:
             return
         self._exit_dnp_view()
+        self._forget_found()
         self._current_index = row
         self._update_navigation()
         self._update_viewer()
@@ -1452,6 +1472,14 @@ class MainWindow(QMainWindow):
     def _on_clear_selection(self) -> None:
         if self._model is None:
             return
+        self._forget_found()
+        self._deselect_row()
+        self._update_viewer()
+        self._auto_zoom_if_enabled()
+        self._show_search_status()
+
+    def _deselect_row(self) -> None:
+        """Have neither a selected row nor the DNP view. The caller updates the viewer."""
         self._exit_dnp_view()
         self._current_index = -1
         self._bom_table.blockSignals(True)
@@ -1459,9 +1487,6 @@ class MainWindow(QMainWindow):
         self._bom_table.setCurrentCell(-1, -1)  # else re-clicking the same cell emits nothing
         self._bom_table.blockSignals(False)
         self._update_navigation()
-        self._update_viewer()
-        self._auto_zoom_if_enabled()
-        self._show_search_status()
 
     def _exit_dnp_view(self) -> None:
         """Leave the whole-board DNP view (without re-triggering its toggle handler)."""
@@ -1478,6 +1503,7 @@ class MainWindow(QMainWindow):
         self._dnp_view = checked
         if checked:
             # Whole-board DNP set drives the view — drop any single-row selection.
+            self._forget_found()
             self._current_index = -1
             self._bom_table.blockSignals(True)
             self._bom_table.clearSelection()
@@ -1510,6 +1536,9 @@ class MainWindow(QMainWindow):
         vx, vy = self._model.viewbox_origin
         desig = self._model.component_at_svg(item_x + vx, item_y + vy, exclude=exclude, allowed=allowed)
         if desig is None:
+            return
+        if desig not in self._row_of and desig not in self._placement.placed:
+            self.statusBar().showMessage(f"{desig} is not in the BOM, so it cannot be placed")
             return
         self._placement.toggle(desig)
         self._record_step(_PlacementStep((desig,)))
@@ -1778,10 +1807,12 @@ class MainWindow(QMainWindow):
 
     def _active_designators(self) -> list[str] | None:
         """Designators currently highlighted on the board: every DNP part when the DNP
-        view is on, else the selected BOM row's components, else the search matches
-        (or None)."""
+        view is on, else the selected BOM row's components, else the part that was found,
+        else the search matches (or None)."""
         if self._model is None:
             return None
+        if self._found is not None:
+            return [self._found]
         if self._dnp_view:
             if not self._dnp:
                 return None
@@ -1791,19 +1822,29 @@ class MainWindow(QMainWindow):
         return self._search_hits
 
     def _search_drives_view(self) -> bool:
-        """Whether the board shows the search matches: a selected row or the DNP view wins."""
+        """Whether the board shows the search matches, or the part that was found: a selected
+        row or the DNP view wins."""
         return self._current_index < 0 and not self._dnp_view
+
+    def _highlighted_on(self, side: str, active: list[str] | None) -> frozenset[str]:
+        """The parts to highlight in the viewer of a side. active: _active_designators()
+
+        Parts that are not in the BOM are drawn on both sides. Both Sides highlights one that
+        was found only on the side it is on."""
+        if self._found is not None and self._view_side == BOTH \
+                and self._model.designator_side(self._found) not in (side, None):
+            return frozenset()
+        return frozenset(active or ()) - self._model.hidden_designators_for_side(side)
 
     def _selection_bounds(self, side: str) -> tuple[float, float, float, float] | None:
         """Union bbox (SVG coords) of the active components on a side."""
         active = self._active_designators()
         if self._model is None or active is None:
             return None
-        hidden = self._model.hidden_designators_for_side(side)
         boxes = [
             self._model.component_bounds[d]
-            for d in active
-            if d not in hidden and d in self._model.component_bounds
+            for d in self._highlighted_on(side, active)
+            if d in self._model.component_bounds
         ]
         if not boxes:
             return None
@@ -1826,7 +1867,10 @@ class MainWindow(QMainWindow):
                 self._viewers[side].fit_to_view()
                 continue
             x0, y0, x1, y1 = box
-            pad = max(x1 - x0, y1 - y0) * 0.15 + 1.0
+            size = max(x1 - x0, y1 - y0)
+            pad = size * 0.15 + 1.0
+            if self._found is not None:  # with its neighbours, to recognise the place by
+                pad = min(size / 2 + 5.0, max(self._model.viewbox[2:]) / 4)
             self._viewers[side].zoom_to_item_rect(QRectF(
                 x0 - vx - pad, y0 - vy - pad,
                 (x1 - x0) + 2 * pad, (y1 - y0) + 2 * pad,
@@ -1881,8 +1925,9 @@ class MainWindow(QMainWindow):
         else:
             status, color = "Not placed", "#ddd"
         row = self._row_index_of(desig)
+        side = {"TOP": "Top", "BOTTOM": "Bottom", None: ""}[self._model.designator_side(desig)]
         if row is None:
-            values = ("", "", "", "", "", "", status, "Not in the BOM")
+            values = ("", "", "", "", "", side, status, "Not in the BOM")
             part_number, links = "", []
             line = None
         else:
@@ -1896,7 +1941,7 @@ class MainWindow(QMainWindow):
                     footprint += f" ({substitute.footprint_note})"
             values = (
                 entry.comment, part_number, entry.description, footprint, variant,
-                "Bottom" if desig in entry.bot_refs else "Top", status,
+                side, status,
                 f"{row + 1} (quantity {len(visible)})",
             )
             line = self._placement.line_notes.get(entry.key)
@@ -2077,6 +2122,7 @@ class MainWindow(QMainWindow):
 
     def _select_row(self, index: int) -> None:
         self._exit_dnp_view()
+        self._forget_found()
         self._current_index = index
         self._bom_table.blockSignals(True)
         self._bom_table.selectRow(index)
@@ -2101,7 +2147,7 @@ class MainWindow(QMainWindow):
         """Update the viewer of one side. active: _active_designators()"""
         model = self._model
         hide = model.hidden_designators_for_side(side)
-        shown = frozenset(active or ()) - hide
+        shown = self._highlighted_on(side, active)
         labels = shown if self._btn_labels.isChecked() else frozenset()
         color = SELECT_HIGHLIGHT_COLOR
         if self._search_drives_view():
@@ -2249,7 +2295,8 @@ class MainWindow(QMainWindow):
         """The user changed the search, Hide Fitted or Issues Only."""
         before = self._search_hits
         self._apply_row_filters()
-        if self._search_drives_view() and self._search_hits != before:
+        if (self._search_drives_view() and self._found is None
+                and self._search_hits != before):
             self._auto_zoom_if_enabled()
         if self._search_box.text().strip():
             self._show_search_status()
@@ -2258,7 +2305,9 @@ class MainWindow(QMainWindow):
 
     def _show_search_status(self) -> None:
         """Say what an active search highlights on the board, or drop that message
-        once something else is highlighted."""
+        once something else is highlighted. A found part has a message of its own."""
+        if self._found is not None:
+            return
         if (self._model is None or not self._search_drives_view()
                 or not self._search_box.text().strip()):
             if self.statusBar().currentMessage().startswith("Search:"):
@@ -2311,6 +2360,99 @@ class MainWindow(QMainWindow):
             self._search_hits = hits
             if self._search_drives_view():
                 self._update_viewer()
+
+    # ------------------------------------------------------------------
+    # Finding one part
+    # ------------------------------------------------------------------
+
+    def _on_search_entered(self) -> None:
+        """Enter in the filter box: find the part, if the text is the designator of one."""
+        if self._model is None:
+            return
+        desig = self._model.find_designator(self._search_box.text())
+        if desig is not None:
+            self._find_part(desig)
+
+    def _find_part(self, desig: str) -> None:
+        """Highlight one part, wherever it is, and zoom to it."""
+        model = self._model
+        self._deselect_row()
+        self._found = desig
+        self._flush_search()  # the table shows what matches the text, as without Enter
+        side = model.designator_side(desig)
+        if side is None or self._view_side in (side, BOTH):
+            self._update_viewer()
+        else:
+            (self._btn_top_view if side == "TOP" else self._btn_bottom_view).setChecked(True)
+            self._set_view_side(side)
+        QTimer.singleShot(0, lambda: self._show_found(desig))  # once the panes have their size
+
+        row = self._row_index_of(desig)
+        parts = [desig]
+        if side is not None:
+            parts.append(f"{side.lower()} side")
+        parts.append("not in the BOM" if row is None else self._active_bom[row][0].comment)
+        if desig in self._dnp:
+            parts.append("DNP, not fitted")
+        count = len(model.instance_bounds(desig))
+        if count != 1:
+            parts.append(f"{count} parts have this designator" if count else "nothing to see on the board")
+        self._found_message = " — ".join(parts)
+        self.statusBar().showMessage(self._found_message)
+        if row is not None:
+            self._flash_bom_row(row)
+        self._search_box.selectAll()  # so that the next one can be typed right away
+
+    def _show_found(self, desig: str) -> None:
+        """Zoom to the part just found, and open the details card on it."""
+        if self._found != desig:
+            return
+        self._zoom_to_selection()
+        shown = self._shown_viewers()
+        side = self._model.designator_side(desig)
+        viewer = shown.get(side) or next(iter(shown.values()))
+        at = None
+        if desig in self._model.component_bounds:
+            x0, y0, x1, y1 = self._model.component_bounds[desig]
+            vx, vy = self._model.viewbox_origin
+            at = viewer.item_to_view((x0 + x1) / 2 - vx, (y0 + y1) / 2 - vy)
+        self._details.move_to(viewer)
+        self._details.show_part(self._part_details(desig), at)
+
+    def _forget_found(self) -> None:
+        """Have no found part, nor its message. The caller updates the viewer."""
+        if self._found is None:
+            return
+        self._found = None
+        if self.statusBar().currentMessage() == self._found_message:
+            self.statusBar().clearMessage()
+
+    def _leave_found(self) -> None:
+        """Go back from the found part, if there is one, to what matches the filter box."""
+        if self._found is None:
+            return
+        self._forget_found()
+        self._update_viewer()
+        self._auto_zoom_if_enabled()
+        self._show_search_status()
+
+    def _on_search_edited(self) -> None:
+        if self._found is None:
+            self._filter_timer.start()
+            return
+        # No debounce: the old matches would light up until the new ones do
+        self._forget_found()
+        self._apply_row_filters()
+        self._update_viewer()
+        self._auto_zoom_if_enabled()
+        self._show_search_status()
+
+    def _on_escape(self) -> None:
+        """Close the details card. If there is none, leave the found part."""
+        if self._details.part is not None:
+            self._details.close_card()
+        else:
+            self._leave_found()
 
     # ------------------------------------------------------------------
     # Keyboard navigation

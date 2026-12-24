@@ -212,6 +212,12 @@ class Load(ServerTest):
         self.assertEqual(data["bom"][R]["designators"], ["R1", "R2", "R4"])
         self.assertEqual(data["bounds"]["C1"], [8, 9, 12, 11])
         self.assertEqual(data["hidden"]["TOP"], ["C3", "R4", "U2"])
+        self.assertEqual(data["other_sides"], {"MH1": "TOP", "TP1": "BOTTOM"})
+        self.assertEqual(data["instances"], {})
+
+    def test_parts_that_share_a_designator(self):
+        self.server.load(write_board(self.boards, rename={"R2": "R1"}))
+        self.assertEqual(self.data()["instances"], {"R1": [[8, 29, 12, 31], [18, 29, 22, 31]]})
 
     def test_errors(self):
         for body, error in (({}, "No path"), ({"pcb_path": str(self.dir / "x.PcbDoc")}, "not found"),
@@ -299,9 +305,12 @@ class Placing(LoadedTest):
 
     def test_refusals(self):
         for body, error in (({"designator": "R4"}, "wrong side"),
-                            ({"designator": "C1", "step": R}, "not in current step")):
+                            ({"designator": "C1", "step": R}, "not in current step"),
+                            ({"designator": "MH1"}, "not in the BOM"),
+                            ({"designator": "TP1", "placed": True}, "not in the BOM")):
             with self.subTest(error):
                 self.assertEqual(self.post("/api/toggle", **body)["error"], error)
+        self.assertFalse(self.state_file.exists())
         self.ok("/api/toggle", designator="R4", side="bottom")
         for body in ({"designator": 1}, {"designator": "R1", "step": "1"},
                      {"designator": "R1", "placed": 1}, {"designator": "R1", "side": None}):

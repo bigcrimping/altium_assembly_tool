@@ -91,6 +91,8 @@ Use the **filter box** above the BOM to search by designator, name, part number,
 
 While no row is selected, a search also highlights the matching parts on the board in **reddish purple** (a selected row is blue), so typing `100n` or `U1` shows where those parts are. It highlights exactly the rows left in the table, and the status bar counts them ("Search: 4 rows, 37 parts (21 on this side)"). Labels are left off when more than 150 matching parts are on the viewed side. Selecting a row, or **Show DNP**, takes over the board; **Clear Selection** brings the matches back.
 
+To **find one part**, type its whole designator in the filter box and press **Enter** (`ic6` finds IC6). Only that part is highlighted, not the rest of its BOM row. The view switches to the side it is on (**Both Sides** stays as it is) and zooms to it, whether Auto Zoom is on or not. Its details card opens, its BOM row flashes, and the status bar says where it is ("IC6 — top side — LM358"). Unlike the filter, this also reaches parts that are not in the BOM, such as test points, though those cannot be marked as placed. If several parts share the designator, all of them are highlighted. The part stays highlighted until you edit the filter text, step to or select a row, or use **Clear Selection**, **Show DNP** or **Esc** (which closes the details card first); switching to another variant, unit or board ends it too. With any other text, Enter does nothing.
+
 #### Order
 
 The **Order** box sorts the BOM. The row numbers, the steps and the exports all follow it, and the selected row stays selected:
@@ -235,10 +237,11 @@ These are for the desktop app; the browser's differences are listed under [Brows
 | Pan | Left-drag (one-finger drag on touch screens in browser mode) |
 | Fit to window | **Fit View** button or **Ctrl+0** |
 | Zoom to selected row or search matches | **Fit Selection** button (or **Auto Zoom** toggle) |
+| Find one part on the board | Type its designator in the filter box and press **Enter** |
 | Next / previous row | **Next ►** / **◄ Prev** buttons or **Down** / **Up** |
 | Next / previous row with parts to place (viewed side) | **Next Unplaced** button or **N** / **Shift+N** |
 | Identify a component and show its details | Single-click it |
-| Close the details card | **Esc** or its **✕** button |
+| Close the details card, then leave a found part | **Esc** (or the card's **✕** button) |
 | Mark placed / unplaced | Double-click it (double-tap on touch) |
 | Mark the whole row placed (viewed side) and advance | **Place Row & Next** button or **Space** |
 | Undo / redo a placement change | **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** |
@@ -290,7 +293,7 @@ The BOM panel header has the **Hide Fitted** and **Issues Only** toggles, the **
 | Indicator | Meaning |
 |---|---|
 | Blue component | Part of the selected BOM row |
-| Reddish purple component | Matches the filter box (no row selected) |
+| Reddish purple component | Matches the filter box (no row selected), or was found with **Enter** in it |
 | Green border box on highlighted component | Manually marked as placed |
 | Red X on highlighted component | DNP / No Fit (from .PrjPcb) |
 | Yellow designator label | Component of the selected BOM row, or a search match (Labels toggle) |
